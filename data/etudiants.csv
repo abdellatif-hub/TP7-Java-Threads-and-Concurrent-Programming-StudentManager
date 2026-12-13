@@ -1,0 +1,11 @@
+
+// identifiant;nom;note
+id;nom;note
+1;Amina;15.0
+2;Youssef;11.0
+3;Sara;12.5
+4;Omar;14.0
+5;Lina;18.0
+7;Test;abc
+8;Test2;NaN
+1;AutreEtudiant;16.0
