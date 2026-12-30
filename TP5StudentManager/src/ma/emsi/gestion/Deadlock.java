@@ -1,101 +1,41 @@
-
 package ma.emsi.gestion;
 
-import java.util.concurrent.CountDownLatch;
-
+// Étape 4 : provoquer un deadlock, puis le corriger
 public class Deadlock {
 
-    private static final Object inscriptions = new Object();
-    private static final Object resultats = new Object();
-
-    public static void main(String[] args) throws InterruptedException {
-
-        CountDownLatch depart = new CountDownLatch(2);
-
-        // Thread 1 : inscriptions puis résultats
-        Thread t1 = new Thread(() -> {
-            synchronized (inscriptions) {
-                System.out.println("Thread 1 : verrou inscriptions obtenu");
-                depart.countDown();
-
-                try {
-                    depart.await();
-                    Thread.sleep(100);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return;
-                }
-
-                synchronized (resultats) {
-                    System.out.println("Thread 1 : verrou résultats obtenu");
-                }
+    // Prend un premier verrou, puis un second
+    static void travailler(Object premier, Object second) {
+        synchronized (premier) {
+            Traitements.afficher("a le premier verrou");
+            Traitements.dormir(100); // laisse l'autre thread prendre son premier verrou
+            synchronized (second) {
+                Traitements.afficher("a les deux verrous");
             }
-        }, "THREAD-1");
+        }
+    }
 
-        // Thread 2 : résultats puis inscriptions
+    static void tester(boolean ordreCommun) throws InterruptedException {
+        Object inscriptions = new Object();
+        Object resultats = new Object();
+
+        Thread t1 = new Thread(() -> travailler(inscriptions, resultats), "T1");
         Thread t2 = new Thread(() -> {
-            synchronized (resultats) {
-                System.out.println("Thread 2 : verrou résultats obtenu");
-                depart.countDown();
-
-                try {
-                    depart.await();
-                    Thread.sleep(100);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return;
-                }
-
-                synchronized (inscriptions) {
-                    System.out.println("Thread 2 : verrou inscriptions obtenu");
-                }
-            }
-        }, "THREAD-2");
-
-        // Daemon pour éviter de bloquer la JVM
-        t1.setDaemon(true);
+            if (ordreCommun) travailler(inscriptions, resultats); // même ordre que T1
+            else travailler(resultats, inscriptions);             // ordre opposé
+        }, "T2");
+        t1.setDaemon(true); // un thread bloqué n'empêche pas la JVM de finir
         t2.setDaemon(true);
-
-        System.out.println("=== TEST DEADLOCK ===");
-
         t1.start();
         t2.start();
-
-        t1.join(1000);
+        t1.join(1000); // main attend 1 s maximum, mais le deadlock existe toujours
         t2.join(1000);
+        System.out.println("T1=" + t1.getState() + " T2=" + t2.getState());
+    }
 
-        System.out.println("État Thread 1 : " + t1.getState());
-        System.out.println("État Thread 2 : " + t2.getState());
-
-        if (t1.isAlive() && t2.isAlive()) {
-            System.out.println("Deadlock détecté !");
-        }
-
-        System.out.println("\n=== SOLUTION : ORDRE COMMUN ===");
-
-        Object verrou1 = new Object();
-        Object verrou2 = new Object();
-
-        Runnable travail = () -> {
-            synchronized (verrou1) {
-                synchronized (verrou2) {
-                    System.out.println(
-                            Thread.currentThread().getName()
-                                    + " : travail terminé"
-                    );
-                }
-            }
-        };
-
-        Thread a = new Thread(travail, "AGENT-A");
-        Thread b = new Thread(travail, "AGENT-B");
-
-        a.start();
-        b.start();
-
-        a.join();
-        b.join();
-
-        System.out.println("Aucun deadlock avec l'ordre commun.");
+    public static void main(String[] args) throws InterruptedException {
+        System.out.println("--- Ordres opposés : deadlock ---");
+        tester(false);
+        System.out.println("--- Ordre commun : corrigé ---");
+        tester(true);
     }
 }

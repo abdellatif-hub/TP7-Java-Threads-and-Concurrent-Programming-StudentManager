@@ -10,6 +10,7 @@ import java.util.Scanner;
 public class TP6Main {
 
     public static void main(String[] args) {
+//on a crée un objet service qui va gérer les opérations sur les fichiers CSV.
 
         EtudiantFichierService service =
                 new EtudiantFichierService();
@@ -32,7 +33,7 @@ public class TP6Main {
             System.out.println(
                     "Aucune sauvegarde automatique."
             );
-
+//arrête main().
             return;
         }
 

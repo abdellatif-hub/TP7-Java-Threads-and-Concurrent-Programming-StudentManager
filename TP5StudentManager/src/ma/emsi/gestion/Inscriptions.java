@@ -1,14 +1,11 @@
-
 package ma.emsi.gestion;
 
 import java.util.*;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.CountDownLatch;
 
+// Étapes 3 et 4 : Race Condition, synchronized, volatile, AtomicInteger, CAS, pool
 public class Inscriptions {
-
-    static final int CAPACITE = 100;
 
     interface Promotion {
         boolean inscrire(Etudiant e);
@@ -16,22 +13,20 @@ public class Inscriptions {
         List<Etudiant> liste();
     }
 
-    // VERSION 1 : SANS SYNCHRONISATION
+    // Version 1 : aucune protection -> Race Condition
     static class Simple implements Promotion {
+        private final List<Etudiant> liste = new ArrayList<>(); // ressource partagée
+        private int compteur = 0;                               // ressource partagée
 
-        private final List<Etudiant> etudiants = new ArrayList<>();
-        private int compteur = 0;
-
+        // Toute cette méthode est la section critique
         public boolean inscrire(Etudiant e) {
-            if (compteur >= CAPACITE) return false;
-
-            boolean existe = etudiants.stream()
-                    .anyMatch(x -> x.getId() == e.getId());
-
-            if (existe) return false;
-
-            etudiants.add(e);
-            compteur++;
+            if (compteur >= 100 || liste.contains(e)) { // equals() compare les id
+                return false;
+            }
+            int lu = compteur;        // 1. lire
+            Traitements.dormir(1);    // laisse le temps aux autres threads d'intervenir
+            liste.add(e);
+            compteur = lu + 1;        // 2. écrire : une mise à jour peut être perdue
             return true;
         }
 
@@ -40,251 +35,231 @@ public class Inscriptions {
         }
 
         public List<Etudiant> liste() {
-            return new ArrayList<>(etudiants);
+            return new ArrayList<>(liste);
         }
     }
 
-    // VERSION 2 : SYNCHRONISATION DE METHODES
-    static class Sync implements Promotion {
-
-        private final List<Etudiant> etudiants = new ArrayList<>();
-        private int compteur = 0;
-
+    // Version 2 : même code, mais un seul thread à la fois (verrou = this)
+    static class Sync extends Simple {
+        @Override
         public synchronized boolean inscrire(Etudiant e) {
-            if (compteur >= CAPACITE) return false;
-
-            boolean existe = etudiants.stream()
-                    .anyMatch(x -> x.getId() == e.getId());
-
-            if (existe) return false;
-
-            etudiants.add(e);
-            compteur++;
-            return true;
+            return super.inscrire(e);
         }
 
+        @Override
         public synchronized int compteur() {
-            return compteur;
+            return super.compteur();
         }
 
+        @Override
         public synchronized List<Etudiant> liste() {
-            return new ArrayList<>(etudiants);
+            return super.liste();
         }
     }
 
-    // VERSION 3 : BLOC SYNCHRONISE
-    static class Bloc implements Promotion {
-
+    // Version 3 : même protection avec un verrou dédié
+    static class Bloc extends Simple {
+        // private : invisible de l'extérieur ; final : toujours le même verrou
         private final Object verrou = new Object();
-        private final List<Etudiant> etudiants = new ArrayList<>();
-        private int compteur = 0;
 
+        @Override
         public boolean inscrire(Etudiant e) {
             synchronized (verrou) {
-                if (compteur >= CAPACITE) return false;
-
-                boolean existe = etudiants.stream()
-                        .anyMatch(x -> x.getId() == e.getId());
-
-                if (existe) return false;
-
-                etudiants.add(e);
-                compteur++;
-                return true;
+                return super.inscrire(e);
             }
         }
 
+        @Override
         public int compteur() {
             synchronized (verrou) {
-                return compteur;
+                return super.compteur();
             }
         }
 
+        @Override
         public List<Etudiant> liste() {
             synchronized (verrou) {
-                return new ArrayList<>(etudiants);
+                return super.liste();
             }
         }
     }
 
-    // TEST DES TROIS AGENTS : compte les demandes, acceptations, refus et erreurs.
-    static void tester(Promotion promotion) throws InterruptedException {
-        AtomicInteger acceptees = new AtomicInteger();
-        AtomicInteger refusees = new AtomicInteger();
-        AtomicInteger erreurs = new AtomicInteger();
-        Thread a = new Thread(() -> inscrireAgent(promotion, 1000, 40, acceptees, refusees, erreurs), "Agent A");
-        Thread b = new Thread(() -> inscrireAgent(promotion, 1100, 35, acceptees, refusees, erreurs), "Agent B");
-        Thread c = new Thread(() -> inscrireAgent(promotion, 1200, 35, acceptees, refusees, erreurs), "Agent C");
-        a.start(); b.start(); c.start();
-        a.join(); b.join(); c.join();
-
-        List<Etudiant> liste = promotion.liste();
-        int taille = liste.size();
-        int compteur = promotion.compteur();
-        long uniques = liste.stream().map(Etudiant::getId).distinct().count();
-        boolean valide = taille <= CAPACITE && taille == compteur
-                && acceptees.get() == taille && uniques == taille
-                && compteur <= CAPACITE && CAPACITE - compteur >= 0;
-        System.out.println("Demandes : 110 ; acceptées : " + acceptees.get()
-                + " ; refusées : " + refusees.get() + " ; exceptions : " + erreurs.get());
-        System.out.println("Effectif réel : " + taille + " ; compteur : " + compteur
-                + " ; places restantes : " + (CAPACITE - compteur));
-        System.out.println("Identifiants uniques : " + uniques);
-        System.out.println("Invariants valides : " + valide);
-    }
-
-    private static void inscrireAgent(Promotion promotion, int debut, int nombre,
-                                      AtomicInteger acceptees, AtomicInteger refusees,
-                                      AtomicInteger erreurs) {
-        for (int i = 0; i < nombre; i++) {
+    // Travail d'un agent : inscrire "nombre" étudiants à partir de l'id "debut"
+    static void agent(Promotion p, int debut, int nombre, AtomicInteger acceptees, AtomicInteger refus) {
+        for (int id = debut; id < debut + nombre; id++) {
             try {
-                boolean ok = promotion.inscrire(new Etudiant(debut + i, "Etudiant" + (debut + i), 12));
-                if (ok) acceptees.incrementAndGet(); else refusees.incrementAndGet();
+                if (p.inscrire(new Etudiant(id, "Etudiant" + id, 12))) {
+                    acceptees.incrementAndGet();
+                } else {
+                    refus.incrementAndGet();
+                }
             } catch (RuntimeException e) {
-                erreurs.incrementAndGet();
-                System.out.println("Race condition capturée : " + e.getClass().getSimpleName());
+                System.out.println("Exception : " + e); // possible avec Simple
             }
         }
     }
 
-    private static void testerDoublon(Promotion promotion) {
-        boolean premier = promotion.inscrire(new Etudiant(9999, "Test", 12));
-        boolean second = promotion.inscrire(new Etudiant(9999, "Test bis", 13));
-        System.out.println("Test ID dupliqué : première=" + premier + ", deuxième=" + second
-                + " (deuxième doit être false)");
+    // Lance les trois agents A, B et C
+    static void lancerAgents(String version, Promotion p) throws InterruptedException {
+        AtomicInteger acceptees = new AtomicInteger();
+        AtomicInteger refus = new AtomicInteger();
+        Thread a = new Thread(() -> agent(p, 1000, 40, acceptees, refus), "A");
+        Thread b = new Thread(() -> agent(p, 1100, 35, acceptees, refus), "B");
+        Thread c = new Thread(() -> agent(p, 1200, 35, acceptees, refus), "C");
+        a.start();
+        b.start();
+        c.start();
+        Thread.sleep(20);
+        // Avec un verrou : un agent dort en gardant le verrou, les autres sont BLOCKED
+        System.out.println("États : " + a.getState() + " | " + b.getState() + " | " + c.getState());
+        a.join();
+        b.join();
+        c.join();
+        bilan(version, p, acceptees.get(), refus.get());
     }
 
-    // TEST VOLATILE
-    static class TestVolatile {
+    static void bilan(String version, Promotion p, int acceptees, int refus) {
+        int effectif = p.liste().size();
+        int uniques = new HashSet<>(p.liste()).size(); // un Set élimine les doublons
+        int compteur = p.compteur();
+        boolean valide = effectif <= 100 && uniques == effectif
+                && acceptees == effectif && compteur == effectif;
+        System.out.println(version + " : demandes=110 acceptées=" + acceptees + " refus=" + refus
+                + " effectif=" + effectif + " compteur=" + compteur
+                + " reste=" + (100 - compteur) + " valide=" + valide);
+    }
 
-        private volatile boolean inscriptionsOuvertes = true;
-        private volatile int compteur = 0;
+    // Deux inscriptions du même identifiant : une seule doit être acceptée
+    static void testerDoublon() throws InterruptedException {
+        Promotion p = new Bloc();
+        Thread t1 = new Thread(() -> System.out.println("Doublon : " + p.inscrire(new Etudiant(1, "Ali", 12))));
+        Thread t2 = new Thread(() -> System.out.println("Doublon : " + p.inscrire(new Etudiant(1, "Ali", 12))));
+        t1.start();
+        t2.start();
+        t1.join();
+        t2.join();
+        System.out.println("Effectif après doublon : " + p.liste().size());
+    }
 
-        void tester() throws InterruptedException {
+    // ----- Étape 4 -----
 
-            Thread observateur = new Thread(() -> {
-                while (inscriptionsOuvertes) {
-                    Thread.yield();
-                }
-                System.out.println("Fermeture détectée");
+    static volatile boolean inscriptionsOuvertes = true;
+    static int compteurSimple = 0;
+    static volatile int compteurVolatile = 0;
+    static AtomicInteger compteurAtomic = new AtomicInteger();
+
+    // volatile : l'observateur voit immédiatement la fermeture
+    static void testerIndicateur() throws InterruptedException {
+        Thread observateur = new Thread(() -> {
+            while (inscriptionsOuvertes) {
+                // attend la fermeture
+            }
+            System.out.println("Fermeture observée");
+        });
+        observateur.start();
+        Thread.sleep(100);
+        inscriptionsOuvertes = false; // main ferme les inscriptions
+        observateur.join();
+    }
+
+    // Deux threads font chacun 100 000 incrémentations
+    static void testerCompteurs() throws InterruptedException {
+        Runnable tache = () -> {
+            for (int i = 0; i < 100_000; i++) {
+                compteurSimple++;                 // ni visible ni atomique
+                compteurVolatile++;               // visible, mais pas atomique
+                compteurAtomic.incrementAndGet(); // visible et atomique
+            }
+        };
+        Thread t1 = new Thread(tache);
+        Thread t2 = new Thread(tache);
+        t1.start();
+        t2.start();
+        t1.join();
+        t2.join();
+        System.out.println("Attendu 200000 : simple=" + compteurSimple
+                + " volatile=" + compteurVolatile + " atomic=" + compteurAtomic.get());
+    }
+
+    static void testerMethodesAtomic() {
+        AtomicInteger n = new AtomicInteger(10);
+        System.out.println("get = " + n.get());                         // 10
+        n.set(20);
+        System.out.println("incrementAndGet = " + n.incrementAndGet()); // 21
+        System.out.println("getAndIncrement = " + n.getAndIncrement()); // 21, puis n vaut 22
+        System.out.println("decrementAndGet = " + n.decrementAndGet()); // 21
+        System.out.println("addAndGet(5) = " + n.addAndGet(5));         // 26
+    }
+
+    // Naïf : un autre thread peut passer entre la vérification et la décrémentation
+    static void reserverNaif(AtomicInteger stock) {
+        if (stock.get() > 0) {
+            Traitements.dormir(1);
+            stock.decrementAndGet();
+        }
+    }
+
+    // CAS : décrémente seulement si la valeur n'a pas changé, sinon recommence
+    static void reserverCas(AtomicInteger stock) {
+        int actuel = stock.get();
+        while (actuel > 0 && !stock.compareAndSet(actuel, actuel - 1)) {
+            actuel = stock.get();
+        }
+    }
+
+    // Une demande par thread
+    static void testerStock(int places, int demandes, boolean cas) throws InterruptedException {
+        AtomicInteger stock = new AtomicInteger(places);
+        List<Thread> threads = new ArrayList<>();
+        for (int i = 0; i < demandes; i++) {
+            Thread t = new Thread(() -> {
+                if (cas) reserverCas(stock);
+                else reserverNaif(stock);
             });
-
-            observateur.start();
-            Thread.sleep(200);
-
-            inscriptionsOuvertes = false;
-            observateur.join();
-
-            // Deux threads exécutent chacun 100 000 opérations de lecture-modification-écriture.
-            // La barrière rend visible le défaut d'atomicité : les deux lisent la même valeur avant d'écrire.
-            java.util.concurrent.CyclicBarrier barriere = new java.util.concurrent.CyclicBarrier(2);
-            Thread t1 = new Thread(() -> incrementationsVolatile(barriere));
-            Thread t2 = new Thread(() -> incrementationsVolatile(barriere));
-            t1.start(); t2.start();
-            t1.join(); t2.join();
-
-            System.out.println("Compteur volatile : " + compteur);
-            System.out.println("Résultat attendu : 200000");
+            threads.add(t);
+            t.start();
         }
-
-        private void incrementationsVolatile(java.util.concurrent.CyclicBarrier barriere) {
-            try {
-                for (int i = 0; i < 100000; i++) {
-                    int valeurLue = compteur;
-                    barriere.await();
-                    compteur = valeurLue + 1;
-                    barriere.await();
-                }
-            } catch (Exception e) { Thread.currentThread().interrupt(); }
+        for (Thread t : threads) {
+            t.join();
         }
+        int reste = stock.get();
+        int acceptees = places - reste;
+        System.out.println((cas ? "CAS " : "Naïf") + " : places=" + places + " demandes=" + demandes
+                + " acceptées=" + acceptees + " refus=" + (demandes - acceptees)
+                + " reste=" + reste + " valide=" + (reste >= 0));
     }
 
-    // TEST ATOMICINTEGER
-    static class TestAtomic {
-
-        void tester() throws InterruptedException {
-
-            AtomicInteger valeur = new AtomicInteger(10);
-
-            System.out.println("get : " + valeur.get());
-            valeur.set(20);
-            System.out.println("set : " + valeur.get());
-            System.out.println("incrementAndGet : "
-                    + valeur.incrementAndGet());
-            System.out.println("getAndIncrement : "
-                    + valeur.getAndIncrement());
-            System.out.println("decrementAndGet : "
-                    + valeur.decrementAndGet());
-            System.out.println("addAndGet : "
-                    + valeur.addAndGet(5));
-
-            // Version naïve
-            AtomicInteger stockNaif = new AtomicInteger(1);
-
-            CountDownLatch deuxLectures = new CountDownLatch(2);
-            Runnable demandeNaive = () -> {
-                int disponible = stockNaif.get();
-                deuxLectures.countDown();
-                try { deuxLectures.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
-                if (disponible > 0) stockNaif.decrementAndGet();
-            };
-
-            Thread n1 = new Thread(demandeNaive);
-            Thread n2 = new Thread(demandeNaive);
-
-            n1.start();
-            n2.start();
-            n1.join();
-            n2.join();
-
-            System.out.println("Stock naïf : " + stockNaif.get());
-
-            // Version CAS
-            AtomicInteger stockCAS = new AtomicInteger(1);
-
-            Runnable demandeCAS = () -> {
-                int actuel;
-
-                do {
-                    actuel = stockCAS.get();
-
-                    if (actuel <= 0) return;
-
-                } while (!stockCAS.compareAndSet(actuel, actuel - 1));
-
-                System.out.println("Place réservée par "
-                        + Thread.currentThread().getName());
-            };
-
-            Thread c1 = new Thread(demandeCAS, "Agent 1");
-            Thread c2 = new Thread(demandeCAS, "Agent 2");
-
-            c1.start();
-            c2.start();
-            c1.join();
-            c2.join();
-
-            System.out.println("Stock CAS : " + stockCAS.get());
-        }
+    // Trois agents, mais seulement deux threads : le troisième attend son tour
+    static void testerPool() throws InterruptedException {
+        Promotion p = new Bloc();
+        AtomicInteger acceptees = new AtomicInteger();
+        AtomicInteger refus = new AtomicInteger();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        pool.submit(() -> agent(p, 1000, 40, acceptees, refus));
+        pool.submit(() -> agent(p, 1100, 35, acceptees, refus));
+        pool.submit(() -> agent(p, 1200, 35, acceptees, refus));
+        pool.shutdown();                             // n'accepte plus de tâches
+        pool.awaitTermination(10, TimeUnit.SECONDS); // attend la fin des tâches
+        bilan("Pool", p, acceptees.get(), refus.get());
     }
 
     public static void main(String[] args) throws InterruptedException {
+        System.out.println("--- Étape 3 ---");
+        for (int essai = 1; essai <= 3; essai++) { // promotion neuve à chaque essai
+            lancerAgents("Simple", new Simple());
+            lancerAgents("Sync", new Sync());
+            lancerAgents("Bloc", new Bloc());
+        }
+        testerDoublon();
 
-        System.out.println("=== SIMPLE (3 essais, résultats non déterministes) ===");
-        for (int i = 1; i <= 3; i++) { System.out.println("Essai " + i); tester(new Simple()); }
-
-        System.out.println("\n=== SYNCHRONIZED ===");
-        tester(new Sync());
-        testerDoublon(new Sync());
-
-        System.out.println("\n=== BLOC ===");
-        tester(new Bloc());
-        testerDoublon(new Bloc());
-
-        System.out.println("\n=== VOLATILE ===");
-        new TestVolatile().tester();
-
-        System.out.println("\n=== ATOMIC INTEGER ===");
-        new TestAtomic().tester();
+        System.out.println("\n--- Étape 4 ---");
+        testerIndicateur();
+        testerCompteurs();
+        testerMethodesAtomic();
+        testerStock(100, 110, false);
+        testerStock(1, 2, false);
+        testerStock(100, 110, true);
+        testerStock(1, 2, true);
+        testerPool();
     }
 }

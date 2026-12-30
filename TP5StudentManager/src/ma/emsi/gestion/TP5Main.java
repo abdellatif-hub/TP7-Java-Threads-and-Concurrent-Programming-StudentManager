@@ -1,4 +1,4 @@
-
+//teste les concepts de la généricité.
 package ma.emsi.gestion;
 
 import java.util.List;
@@ -37,6 +37,7 @@ public class TP5Main {
 
         System.out.println("\nFilières : " + filieres.lister());
 
+        //vérifie le fonctionnement de la méthode lister():
         List<Etudiant> copie = etudiants.lister();
         copie.clear();
 
@@ -46,7 +47,7 @@ public class TP5Main {
 
         RegleAdmission regle =
                 e -> e.getNote() >= 10;
-
+//Method Reference
         Predicate<Etudiant> admission =
                 regle::valider;
 

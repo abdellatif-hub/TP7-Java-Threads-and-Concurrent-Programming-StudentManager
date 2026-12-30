@@ -1,4 +1,4 @@
-
+//ajoute un service qui communique avec les fichiers du disque.(impo,expor)
 package ma.emsi.gestion;
 
 import java.io.BufferedReader;
@@ -93,6 +93,7 @@ public class EtudiantFichierService {
             writer.write("id;nom;note");
             writer.newLine();
 
+
             for (Etudiant e : etudiants) {
 
                 writer.write(
@@ -157,6 +158,7 @@ public class EtudiantFichierService {
                 throw new IOException("En-tête CSV incorrect");
             }
 
+//recevoir chaque ligne lue.
             String ligne;
             int numeroLigne = 1;
 
@@ -170,7 +172,7 @@ public class EtudiantFichierService {
                 }
 
                 try {
-                    // Découper les trois colonnes
+                    // Découper les trois colonnes (-1 pour save aussi les vides)
                     String[] colonnes = ligne.split(";", -1);
 
                     if (colonnes.length != 3) {
@@ -215,6 +217,7 @@ public class EtudiantFichierService {
                                 "Note invalide"
                         );
                     }
+
 
                     // Garder la première occurrence valide
                     if (ids.contains(id)) {

@@ -1,4 +1,4 @@
-
+//créer une méthode différente pour chaque type de données.
 package ma.emsi.gestion;
 
 import java.util.List;
@@ -21,7 +21,7 @@ public class OutilsGeneriques {
         return Optional.empty();
     }
 
-    // EXERCICE 3 : Copie générique entre deux listes
+    // EXERCICE 3 : Copie générique entre deux listes (Wildcard un type inconnu)
     public static <T> void copier(
             List<? extends T> source,
             List<? super T> destination) {

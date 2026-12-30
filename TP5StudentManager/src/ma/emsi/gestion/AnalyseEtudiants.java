@@ -1,3 +1,4 @@
+//analyser étudiants pour récupérer les noms une condition.
 package ma.emsi.gestion;
 
 import java.util.List;
@@ -9,7 +10,7 @@ public class AnalyseEtudiants {
             List<Etudiant> etudiants,
             Predicate<Etudiant> condition
     ) {
-
+//traiter les éléments
         return etudiants.stream()
                 .filter(condition)
                 .map(Etudiant::getNom)

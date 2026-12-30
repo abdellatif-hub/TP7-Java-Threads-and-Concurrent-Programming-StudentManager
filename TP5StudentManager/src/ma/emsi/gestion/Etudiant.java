@@ -1,3 +1,4 @@
+//Cette classe représente un étudiant dans notre application.
 package ma.emsi.gestion;
 
 import java.util.Objects;
@@ -7,8 +8,9 @@ public class Etudiant extends Personne
 
     private final int id;
     private double note;
-
+//Le constructeur
     public Etudiant(int id, String nom, double note) {
+        //initialise le nom
         super(nom);
 
         if (id <= 0) {
@@ -22,10 +24,10 @@ public class Etudiant extends Personne
     public int getId() {
         return id;
     }
-
     public double getNote() {
         return note;
     }
+
 
     public void setNote(double note) {
         if (!Double.isFinite(note) || note < 0 || note > 20) {
@@ -43,8 +45,9 @@ public class Etudiant extends Personne
     public int compareTo(Etudiant autre) {
         return Integer.compare(this.id, autre.id);
     }
-
     // Égalité basée sur l'identifiant stable
+
+
     @Override
     public boolean equals(Object obj) {
         if (this == obj) return true;

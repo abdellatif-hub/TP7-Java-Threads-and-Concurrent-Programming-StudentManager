@@ -1,3 +1,4 @@
+//l'implémentation de linterface Stockage.java
 package ma.emsi.gestion;
 
 import java.util.ArrayList;
